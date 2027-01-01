@@ -1,0 +1,18 @@
+[build-system]
+requires = ["flit_core >= 3.4"]
+build-backend = "flit_core.buildapi"
+
+[project]
+name = "tet-bang"
+version = "1"
+description = "One of many equal servers of Hangame Tetris: each has all records, none is the main one"
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">= 3.10"
+dependencies = ["tet-naegong @ git+https://github.com/pie27182/tet-naegong"]
+
+[project.scripts]
+bang = "bang.__main__:main"
+
+[tool.flit.module]
+name = "bang"
