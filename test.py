@@ -46,6 +46,8 @@ class OnePlace(unittest.TestCase):
         self.assertFalse(place.deed(PLAYERS[0], "buy PF0HT10005D003 9", T + 200))
         self.assertTrue(place.deed(PLAYERS[0], "room", T + 200))    # a second after the other one
         self.assertEqual(place.ledger.last[PLAYERS[0]].time, T + 201)
+        self.assertEqual(sorted(record.deed for record in place.deeds("name", "room")),
+                         ["name p0", "name p1", "room"])
         again = Place(self.folder)
         self.addCleanup(again.db.close)
         self.assertEqual(again.ledger.book.players, place.ledger.book.players)

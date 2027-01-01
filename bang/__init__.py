@@ -149,6 +149,15 @@ class Place:
         records = (gibo.parse(text) for text, in self.db.execute("SELECT text FROM records"))
         return [record for record in records if record.judge in self.places]
 
+    def deeds(self, *words: str) -> list:
+        """All records of deeds that begin with one of these words."""
+        found = []
+        for text, in self.db.execute("SELECT text FROM records WHERE text LIKE 'gibo 1\ndeed %'"):
+            _, _, word, *_ = text.split("\n", 2)[1].split(" ", 3)
+            if word in words:
+                found.append(gibo.parse(text))
+        return [record for record in found if record.judge in self.places]
+
     @property
     def others(self) -> set[str]:
         """The other places that are not gone for good."""
