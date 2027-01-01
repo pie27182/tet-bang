@@ -108,7 +108,7 @@ class Net:
         self.seen: dict[str, float] = {}            # when a place was here last
         self.began = time.monotonic()
         self.answers: dict[int, asyncio.Future] = {}
-        self.numbers, self.calls = count(1), {}
+        self.numbers, self.calls, self.talks = count(1), {}, set()
         place.news.append(self._pass_on)
 
     async def run(self, host: str, port: int) -> None:
@@ -126,10 +126,8 @@ class Net:
                         link.send()                 # I am still there
                     await asyncio.sleep(AGAIN)
             finally:
-                for task in self.calls.values():
+                for task in {*self.calls.values(), *self.talks}:
                     task.cancel()
-                for link in list(self.links.values()):
-                    link.writer.close()
 
     async def _call(self, key: str) -> None:
         host, _, port = self.place.places[key].rpartition(":")
@@ -141,7 +139,8 @@ class Net:
         await self._talk(*streams, called=True)
 
     async def _talk(self, reader, writer, called: bool = False) -> None:
-        link = Link(reader, writer)
+        link, task = Link(reader, writer), asyncio.current_task()
+        self.talks.add(task)
         try:
             await link.greet(self.place)
             # If both have called, the call of the one with the lower key is the one that stays.
@@ -161,6 +160,7 @@ class Net:
         except (ValueError, LookupError, TypeError, AttributeError) as wrong:
             log.warning("%s: %s", link.key[:8] or "somebody", wrong)
         finally:
+            self.talks.discard(task)
             self._lose(link)
 
     def _lose(self, link: Link) -> None:
@@ -229,7 +229,8 @@ class Net:
             name, (key, place)) == (key, place)
 
     async def _ask(self, **words) -> bool | None:
-        """Whether nobody who is there says no; None: somebody says nothing."""
+        """Whether everyone who is there agrees; None: nobody says no, but somebody says nothing, or
+        has just gone."""
         futures = {}
         for key, link in self.links.items():
             number = next(self.numbers)
@@ -241,8 +242,8 @@ class Net:
             await asyncio.wait(futures.values(), timeout=PATIENCE)
         for number in futures:
             del self.answers[number]
-        said = [future.done() and (future.result(),) for future in futures.values()]
-        return False if (False,) in said else None if False in said else True
+        said = [future.result() if future.done() else None for future in futures.values()]
+        return False if False in said else None if None in said else True
 
     # ---- for the gate
 

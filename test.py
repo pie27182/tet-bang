@@ -160,7 +160,7 @@ class ManyPlaces(unittest.IsolatedAsyncioTestCase):
 
         await self.stop(0, 1)                           # one is left, and everything works
         last = self.nets[2]
-        await self.until(lambda: last.ready)
+        await self.until(lambda: not last.links and last.ready)
         self.assertTrue(await last.name(PLAYERS[4], "alone", "name alone"))
         self.assertTrue(await last.come(PLAYERS[4]))
         self.assertTrue(last.place.deed(PLAYERS[4], "buy PF0HT10005D003 1"))
