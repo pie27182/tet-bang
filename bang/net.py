@@ -9,6 +9,7 @@ is secret.
     {"day": DAY, "has": [HASH]}     of this day, as yours is another
     {"records": [TEXT]}
     {"even": false}                 that was all I have to ask for; true: and you have got it
+    {"game": TEXT, "out": [SEAT]}   how a game stands that goes on here, and whose place is certain
     {"here": {KEY: WHERE}}          players who are here, with what gate says of them; null: gone
     {"ask": N, "name": NAME, "key": KEY}        may this player have this nickname?
     {"ask": N, "come": KEY}                     may this player come in here?
@@ -110,6 +111,7 @@ class Net:
         self.answers: dict[int, asyncio.Future] = {}
         self.numbers, self.calls, self.talks = count(1), {}, set()
         place.news.append(self._pass_on)
+        place.news_of_games.append(self._tell_of_game)
 
     async def run(self, host: str, port: int) -> None:
         async with await asyncio.start_server(self._talk, host, port, limit=LONGEST):
@@ -152,6 +154,9 @@ class Net:
             log.info("%s is there", link.key[:8])
             link.send(days=self.place.days())
             link.send(here=self.here)
+            for record, out in self.place.ledger.going.values():
+                if record.judge == self.place.key:
+                    link.send(game=record.text, out=sorted(out))
             while self.links.get(link.key) is link:
                 await self._answer(link, await link.receive())
                 await writer.drain()
@@ -169,6 +174,9 @@ class Net:
             log.info("%s is away", link.key[:8])
             del self.links[link.key], self.there[link.key]
             self.even.discard(link.key)
+            for id, (record, _) in list(self.place.ledger.going.items()):
+                if record.judge == link.key:
+                    self.place.forget_game(id)
             self.seen[link.key] = time.monotonic()
             self.names = {name: whose for name, whose in self.names.items()
                           if whose[1] != link.key}
@@ -201,6 +209,9 @@ class Net:
                     self.even.add(link.key)
                 else:
                     link.send(even=True)
+            case {"game": text, "out": out}:
+                if gibo.parse(text).judge == link.key:
+                    place.take_so_far(text, set(out))
             case {"here": players}:
                 for key, where in players.items():
                     self.there[link.key][key] = where
@@ -223,6 +234,11 @@ class Net:
     def _pass_on(self, record) -> None:
         for link in self.links.values():
             link.send(records=[record.text])
+
+    def _tell_of_game(self, record, out) -> None:
+        if record.judge == self.place.key:
+            for link in self.links.values():
+                link.send(game=record.text, out=sorted(out))
 
     def _reserve(self, name: str, key: str, place: str) -> bool:
         return name not in self.place.ledger.book.names and self.names.setdefault(

@@ -167,6 +167,40 @@ class ManyPlaces(unittest.IsolatedAsyncioTestCase):
         await self.start(0, 1)
         self.assertTrue(self.same(0, 1, 2))
 
+    async def test_a_game_that_goes_on(self):
+        """Who is out may spend what the game has brought, in every place, and only once."""
+        await self.start(0, 1)
+        a, b = self.nets[:2]
+        for number in range(3):
+            a.place.deed(PLAYERS[number], f"enter M p{number}", T)
+        a.place.deed(PLAYERS[0], "buy PF0TT10015C001 3", T)         # 100 TP are left
+        a.place.deed(PLAYERS[0], "buy PF0HT10021H003 1", T)         # and now none
+        going = game(T + 100, 1, 2, 0)
+        a.place.so_far(going, {3})
+        tp = a.place.player(PLAYERS[0]).profile.points
+        self.assertEqual((tp, a.place.player(PLAYERS[1]).profile.points), (4, 1000))
+        await self.until(lambda: b.place.player(PLAYERS[0]) and
+                         b.place.player(PLAYERS[0]).profile.points == 4)
+        b.place.deed(PLAYERS[0], "grant-tp 96", T + 130)
+        self.assertTrue(b.place.deed(PLAYERS[0], "buy PF0HT10021H003 1", T + 140))
+        self.assertFalse(b.place.deed(PLAYERS[0], "buy PF0HT10021H003 1", T + 150))
+        await self.until(lambda: a.place.player(PLAYERS[0]).profile.points == 0)
+        a.place.seal(going)
+        await self.until(lambda: self.same(0, 1) and not b.place.ledger.going)
+        for one in a, b:
+            self.assertEqual(one.place.ledger.going, {})
+            self.assertEqual([one.place.player(key).profile.points for key in PLAYERS[:3]],
+                             [0, 1006, 1005])
+        place = Place(self.folders[1])
+        self.addCleanup(place.db.close)
+        self.assertEqual(place.ledger.book.players, b.place.ledger.book.players)
+
+        a.place.so_far(game(T + 200, 1, 2, 0), {3})                 # its place goes, and it is over
+        await self.until(lambda: b.place.ledger.going)
+        await self.stop(0)
+        await self.until(lambda: not b.place.ledger.going)
+        self.assertEqual(b.place.player(PLAYERS[0]).profile.points, 0)
+
     async def test_a_name_is_given_once(self):
         await self.start(0, 1, 2)
         for turn in range(10):

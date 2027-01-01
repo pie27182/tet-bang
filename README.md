@@ -25,6 +25,7 @@ records as text, for `gibo check`.
 | | |
 |---|---|
 | a game ends, somebody buys something | the record goes to every place at once |
+| somebody is out of a game that goes on | what it has brought them is theirs in every place at once; the record comes when the game is over |
 | a new nickname | every place that is there has to agree that nobody has it |
 | a player comes in | every place that is there has to say that it is not there |
 | a place does not answer | after 15 seconds at the most the others go on without it |
@@ -33,7 +34,8 @@ records as text, for `gibo check`.
 Two places may live and not see each other. A third one that both see is enough to keep them even. If
 there is none for long, two players may take the same nickname. Then the first has it, and the other
 keeps all else and chooses another one. TP that were spent on both sides are spent once: what came second
-does nothing if there are too few.
+does nothing if there are too few. A game that goes on in a place that falls is lost, with what it has
+brought.
 
 Records that come late go where they belong by their time, so all places count the same. They are text in
 one SQLite file, `records.db`, which can be copied while nothing runs. At the start all are counted: 20,000
