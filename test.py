@@ -40,7 +40,7 @@ class OnePlace(unittest.TestCase):
     def test_everything_is_there_again(self):
         place = self.place
         for number in range(2):
-            self.assertTrue(place.deed(PLAYERS[number], f"enter M p{number}", T))
+            self.assertTrue(place.deed(PLAYERS[number], f"name p{number}", T))
         place.seal(game(T + 100, 0, 1))
         self.assertTrue(place.deed(PLAYERS[0], "buy PF0HT10005D003 2", T + 200))
         self.assertFalse(place.deed(PLAYERS[0], "buy PF0HT10005D003 9", T + 200))
@@ -61,7 +61,7 @@ class OnePlace(unittest.TestCase):
         dice, records = random.Random(1), []
         for number, _ in enumerate(PLAYERS):
             record = gibo.Record("deed", T + number, "0" * 64, [gibo.Seat(
-                1, 0, PLAYERS[number], "-", "-")], deed=f"enter M p{number}")
+                1, 0, PLAYERS[number], "-", "-")], deed=f"name p{number}")
             records.append(record)
         for n in range(400):
             time = T + 10 + n * 20
@@ -70,7 +70,8 @@ class OnePlace(unittest.TestCase):
             else:
                 words = dice.choice(["buy PF0HT10005D003 1", "buy PM0HT10002D030 1", "room",
                                      f"give PF0HT10005D003 1 {dice.choice(PLAYERS)} hi",
-                                     "grant-tp 300", "name q"])
+                                     "grant-tp 300", "name q", f"friend {dice.choice(PLAYERS)}",
+                                     f"part {dice.choice(PLAYERS)}"])
                 records.append(gibo.Record("deed", time, "0" * 64, [gibo.Seat(
                     1, 0, dice.choice(PLAYERS), "-", "-")], deed=words))
         for record in records:
@@ -143,24 +144,24 @@ class ManyPlaces(unittest.IsolatedAsyncioTestCase):
         await self.start(0, 1, 2)
         a, b, c = self.nets
         for number, one in enumerate(self.nets):
-            self.assertTrue(await one.name(PLAYERS[number], f"p{number}", f"enter M p{number}"))
+            self.assertTrue(await one.name(PLAYERS[number], f"p{number}", f"name p{number}"))
         self.nets[1].place.seal(game(T, 0, 1, 2))
         await self.until(lambda: self.same(0, 1, 2) and len(a.place.ledger.done) == 4)
 
         await self.stop(2)                              # one is away, and comes back
         await self.until(lambda: len(a.links) == 1)
-        self.assertIsNone(await a.name(PLAYERS[3], "late", "enter M late"))     # not at once
+        self.assertIsNone(await a.name(PLAYERS[3], "late", "name late"))     # not at once
         await self.until(lambda: a.ready)
-        self.assertTrue(await a.name(PLAYERS[3], "late", "enter M late"))
+        self.assertTrue(await a.name(PLAYERS[3], "late", "name late"))
         b.place.seal(game(T + 500, 3, 1))
         await self.start(2)
         self.assertTrue(self.same(0, 2))                # as soon as it is ready
-        self.assertFalse(await self.nets[2].name(PLAYERS[4], "late", "enter M late"))
+        self.assertFalse(await self.nets[2].name(PLAYERS[4], "late", "name late"))
 
         await self.stop(0, 1)                           # one is left, and everything works
         last = self.nets[2]
         await self.until(lambda: last.ready)
-        self.assertTrue(await last.name(PLAYERS[4], "alone", "enter M alone"))
+        self.assertTrue(await last.name(PLAYERS[4], "alone", "name alone"))
         self.assertTrue(await last.come(PLAYERS[4]))
         self.assertTrue(last.place.deed(PLAYERS[4], "buy PF0HT10005D003 1"))
         await self.start(0, 1)
@@ -170,11 +171,11 @@ class ManyPlaces(unittest.IsolatedAsyncioTestCase):
         await self.start(0, 1, 2)
         for turn in range(10):
             given = await asyncio.gather(*(one.name(PLAYERS[number], "same" + str(turn),
-                                                    "enter M same" + str(turn))
+                                                    "name same" + str(turn))
                                            for number, one in enumerate(self.nets)))
             self.assertLessEqual(given.count(True), 1)
         await self.until(lambda: self.same(0, 1, 2))
-        self.assertTrue(await self.nets[0].name(PLAYERS[5], "free", "enter M free"))
+        self.assertTrue(await self.nets[0].name(PLAYERS[5], "free", "name free"))
 
     async def test_a_player_is_in_one_place(self):
         await self.start(0, 1, 2)
@@ -191,18 +192,18 @@ class ManyPlaces(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_same_name_while_they_were_apart(self):
         await self.start(0)
-        self.assertTrue(await self.nets[0].name(PLAYERS[0], "same", "enter M same"))
+        self.assertTrue(await self.nets[0].name(PLAYERS[0], "same", "name same"))
         await self.stop(0)
         await asyncio.sleep(1.1)
         await self.start(1)
         b = self.nets[1]
-        self.assertTrue(await b.name(PLAYERS[1], "same", "enter F same"))
+        self.assertTrue(await b.name(PLAYERS[1], "same", "name same"))
         b.place.seal(game(T * 2, 1, 2))
         await self.start(0)
         await self.until(lambda: self.same(0, 1))
         first, second = (b.place.player(key) for key in PLAYERS[:2])
         self.assertEqual((first.name, second.name, second.profile.record.wins), ("same", "", 1))
-        self.assertTrue(await b.name(PLAYERS[1], "other", "enter F other"))
+        self.assertTrue(await b.name(PLAYERS[1], "other", "name other"))
 
     async def test_strangers(self):
         await self.start(0)

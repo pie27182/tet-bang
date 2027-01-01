@@ -255,8 +255,8 @@ class Net:
                    and now - self.seen.get(key, self.began) > GONE for key in self.place.others)
 
     async def name(self, key: str, name: str, words: str) -> bool | None:
-        """Give a player a nickname, by the deed in these words, if everyone who is there agrees
-        that nobody has it or is about to. None: ask again in a moment."""
+        """Give a player a name (Player.names), by the deed in these words, if everyone who is
+        there agrees that nobody has it or is about to. None: ask again in a moment."""
         if not self.ready:
             return None
         if not self._reserve(name, key, self.place.key):

@@ -90,13 +90,12 @@ class Ledger:
         while len(self.done) > at:
             _, before = self.done.pop()
             for key in before:
-                if key in book.players:
-                    book.names.pop(book.players.pop(key).name, None)
+                for name in book.players.pop(key).names if key in book.players else ():
+                    book.names.pop(name, None)
             for key, (player, last) in before.items():
                 if player:
                     book.players[key] = player
-                    if player.name:
-                        book.names[player.name] = key
+                    book.names.update(dict.fromkeys(player.names, key))
                 if last:
                     self.last[key] = last
                 else:
