@@ -32,6 +32,11 @@ def order(record):
     return record.time, record.id
 
 
+def concerned(record) -> set[str]:
+    """The keys of those who did it, and of those to whom it was done."""
+    return {seat.key for seat in record.seats} | set(gibo.KEY.findall(record.deed))
+
+
 class Ledger:
     """The players as all records make them, in the one order that all places have. A record that
     comes late, as games do that began before something else ended, is put where it belongs."""
@@ -41,6 +46,7 @@ class Ledger:
 
     def start(self, records):
         self.book, self.last, self.done = Book(), {}, []
+        self.times = {}                             # of the last record that concerns a player
         self.forgotten = (0, "")                    # the last that cannot be taken back
         records = naegong.counting(records)
         for at, record in enumerate(records):
@@ -69,8 +75,9 @@ class Ledger:
             self._count(one)
 
     def _count(self, record) -> bool:
-        keys = {seat.key for seat in record.seats} | set(gibo.KEY.findall(record.deed))
-        before = {key: (deepcopy(self.book.players.get(key)), self.last.get(key)) for key in keys}
+        before = {key: (deepcopy(self.book.players.get(key)), self.last.get(key),
+                        self.times.get(key, 0))
+                  for key in concerned(record)}
         self.done.append((record, before))
         if len(self.done) > 2 * REMEMBERED:
             self.forgotten = order(self.done[REMEMBERED - 1][0])
@@ -81,6 +88,8 @@ class Ledger:
         if not self.done:
             self.forgotten = order(record)
         changed = self.book.count(record)
+        for key in concerned(record):
+            self.times[key] = max(record.time, self.times.get(key, 0))
         for seat in record.seats:
             self.last[seat.key] = record
         return changed
@@ -92,7 +101,8 @@ class Ledger:
             for key in before:
                 for name in book.players.pop(key).names if key in book.players else ():
                     book.names.pop(name, None)
-            for key, (player, last) in before.items():
+            for key, (player, last, time) in before.items():
+                self.times[key] = time
                 if player:
                     book.players[key] = player
                     book.names.update(dict.fromkeys(player.names, key))
@@ -159,13 +169,12 @@ class Place:
         self.add(record.write(self.seed))
 
     def deed(self, key: str, words: str, now: float | None = None) -> bool:
-        """What a player does here, if the rules let it. A player's deeds are in the order in which
-        they were done: each is a second later than the one before, if need be."""
+        """What a player does here, if the rules let it."""
         player, last = self.ledger.book.players.get(key), self.ledger.last.get(key)
-        now = int(now or time.time())
-        record = gibo.Record("deed", max(now, last.time + 1) if last else now, self.key, [
+        record = gibo.Record("deed", 0, self.key, [
             gibo.Seat(1, 0, key, last.id if last else "-", player and player.name or "-")],
             deed=words)
+        record.time = self.time_for(concerned(record), now)
         record = gibo.parse(record.write(self.seed))
         done = self.ledger.add(record)
         if not done:
@@ -175,6 +184,12 @@ class Place:
         self._keep(record)
         self._tell(record)
         return True
+
+    def time_for(self, keys, now: float | None = None) -> int:
+        """Of a new record of these players: now, or a second after the last one. So what one does
+        after the other stays in that order."""
+        times = self.ledger.times
+        return max([int(now or time.time()), *(times[key] + 1 for key in keys if key in times)])
 
     def player(self, key: str, now: float | None = None) -> Player | None:
         """A copy, as it is now."""
