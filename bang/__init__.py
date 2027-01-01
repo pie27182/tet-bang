@@ -83,7 +83,7 @@ class Ledger:
         before = {key: (deepcopy(self.book.players.get(key)), self.last.get(key),
                         self.times.get(key, 0))
                   for key in concerned(record)}
-        self.done.append((record, before))
+        self.done.append((record, before, len(self.book.events)))
         if len(self.done) > 2 * REMEMBERED:
             self.forgotten = order(self.done[REMEMBERED - 1][0])
             del self.done[:REMEMBERED]
@@ -103,7 +103,8 @@ class Ledger:
     def _take_back(self, at: int) -> None:
         book = self.book
         while len(self.done) > at:
-            _, before = self.done.pop()
+            _, before, events = self.done.pop()
+            del book.events[events:]
             for key in before:
                 for name in book.players.pop(key).names if key in book.players else ():
                     book.names.pop(name, None)

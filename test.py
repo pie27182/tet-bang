@@ -73,6 +73,7 @@ class OnePlace(unittest.TestCase):
                 words = dice.choice(["buy PF0HT10005D003 1", "buy PM0HT10002D030 1", "room",
                                      f"give PF0HT10005D003 1 {dice.choice(PLAYERS)} hi",
                                      "grant-tp 300", "name q", f"friend {dice.choice(PLAYERS)}",
+                                     f"event tp 2 {time + 1} {time + 200}",
                                      f"part {dice.choice(PLAYERS)}"])
                 records.append(gibo.Record("deed", time, "0" * 64, [gibo.Seat(
                     1, 0, dice.choice(PLAYERS), "-", "-")], deed=words))
@@ -94,6 +95,7 @@ class OnePlace(unittest.TestCase):
                 ledger.add(record)
         self.assertEqual(ledger.book.players, whole.players)
         self.assertEqual(ledger.book.names, whole.names)
+        self.assertEqual(ledger.book.events, whole.events)
 
 
 class ManyPlaces(unittest.IsolatedAsyncioTestCase):
