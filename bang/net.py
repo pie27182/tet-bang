@@ -130,6 +130,8 @@ class Net:
             finally:
                 for task in {*self.calls.values(), *self.talks}:
                     task.cancel()
+                for link in self.links.values():        # before Python 3.12 wait_for may go on
+                    link.writer.close()
 
     async def _call(self, key: str) -> None:
         host, _, port = self.place.places[key].rpartition(":")

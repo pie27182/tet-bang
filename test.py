@@ -171,6 +171,20 @@ class ManyPlaces(unittest.IsolatedAsyncioTestCase):
         await self.start(0, 1)
         self.assertTrue(self.same(0, 1, 2))
 
+    async def test_a_line_that_comes_while_a_place_stops(self):
+        """Before Python 3.12 that one task is not cancelled."""
+        for turns in range(4):
+            await self.start(0, 1)
+            (here,), (there,) = (each.links.values() for each in self.nets[:2])
+            with mock.patch.object(here, "writer") as writer:
+                here.send()
+            there.reader.feed_data(writer.write.call_args.args[0])
+            for _ in range(turns):
+                await asyncio.sleep(0)
+            self.tasks[1].cancel()
+            await asyncio.wait_for(self.until(lambda: not self.nets[0].links), 3)   # not SILENCE
+            await self.stop(0, 1)
+
     async def test_a_game_that_goes_on(self):
         """Who is out may spend what the game has brought, in every place, and only once."""
         await self.start(0, 1)
