@@ -3,6 +3,9 @@
 방: a place to play, one of many. All places are equal and there is no main one. They are always connected,
 and each has everything: players, nicknames, 내공, TP and things. If only one is left, everything works there.
 
+**Here:** records, kept and passed on, and what places have to agree on: who has a name, and who is where. **Not here:**
+what a record is worth ([naegong]), what clients say ([gate]), passwords.
+
     mkdir place
     gibo key place/key                      shows the public half
     nano place/places                       a line for every place, this one too
@@ -47,5 +50,14 @@ Needs Python 3.10 or later and [tet-naegong][naegong] and nothing else:
 
 What goes between places is proven to be from them, but is not secret. There are no passwords in it.
 
+| | |
+|---|---|
+| `bang/__init__.py` | a place: its records in SQLite, and the players as they make them, late ones too |
+| `bang/net.py` | the links between places, and the questions that all of them answer |
+| `test.py` | `python3 -m unittest`, with three places on this computer |
+
+A part of [tet-pcbang](https://github.com/pie27182/tet-pcbang), which has the map and [the rules for changes][rules].
+
 [gate]: https://github.com/pie27182/tet-gate
 [naegong]: https://github.com/pie27182/tet-naegong
+[rules]: https://github.com/pie27182/tet-pcbang/blob/main/CONTRIBUTING.md
