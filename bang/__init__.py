@@ -1,13 +1,11 @@
 """bang (방): a place to play, one of many that are equal. Each keeps all records and counts the
 same players from them. This module is what one place has; net.py ties it to the others.
 
-A place is a folder with three files:
+A place is a folder with these files:
 
     key         its key as a judge, made with "gibo key"
-    places      a line for every place, this one too: its public key, and its address HOST:PORT;
-                "-" instead: it is gone, but what it has sealed counts
-    records.db  all records, in SQLite"""
-import sqlite3
+    places      where it all began, see members.py
+    records.db  who belongs to it since then, and all records, in SQLite"""
 import time
 from bisect import bisect_right
 from copy import deepcopy
@@ -17,6 +15,8 @@ from pathlib import Path
 import gibo
 import naegong
 from naegong import Book, Player
+
+from .members import Members
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS records (
@@ -123,33 +123,36 @@ class Ledger:
 class Place:
     def __init__(self, folder):
         self.folder = Path(folder)
-        self.seed = gibo.read_key(self.folder / "key")
-        self.key = gibo.public(self.seed)
-        self.places: dict[str, str] = {}            # the address of each, by key
-        self.read_places()
-        self.db = sqlite3.connect(self.folder / "records.db", isolation_level=None)
-        self.db.execute("PRAGMA journal_mode = WAL")
+        self.members = Members(folder)
+        self.seed, self.key = self.members.seed, self.members.key
+        self.db = self.members.db
         self.db.executescript(SCHEMA)
         self.ledger = Ledger(self._trusted())
         self.news = []                              # called with each new record
         self.news_of_games = []                     # and when a game stands otherwise
 
-    def read_places(self) -> bool:
-        """Whether the list has changed."""
-        lines = (self.folder / "places").read_text().splitlines()
-        places = {words[0]: words[1] for line in lines
-                  if len(words := line.split()) > 1 and gibo.KEY.fullmatch(words[0])}
-        if self.key not in places:
-            raise ValueError(f"{self.folder / 'places'} has no line for this place: {self.key}")
-        changed, self.places = places != self.places, places
-        return changed
+    @property
+    def places(self) -> dict[str, str]:
+        """The address of each, by key; "-": it is out, or gone for good."""
+        return self.members.places
+
+    def change(self, hear) -> list[str]:
+        """What is new of who belongs here, after hearing it."""
+        before = {key: self.members.until[key] for key in self.places}
+        new = hear()
+        if any(self.members.until.get(key) != until for key, until in before.items()):
+            self.recount()
+        return new
 
     def recount(self) -> None:
         self.ledger.start(self._trusted())
 
     def _trusted(self):
         records = (gibo.parse(text) for text, in self.db.execute("SELECT text FROM records"))
-        return [record for record in records if record.judge in self.places]
+        return [record for record in records if self._counts(record)]
+
+    def _counts(self, record) -> bool:
+        return record.time < self.members.until.get(record.judge, 0)
 
     def deeds(self, *words: str) -> list:
         """All records of deeds that begin with one of these words."""
@@ -158,11 +161,11 @@ class Place:
             _, _, word, *_ = text.split("\n", 2)[1].split(" ", 3)
             if word in words:
                 found.append(gibo.parse(text))
-        return [record for record in found if record.judge in self.places]
+        return [record for record in found if self._counts(record)]
 
     @property
     def others(self) -> set[str]:
-        """The other places that are not gone for good."""
+        """The other places that are in."""
         return {key for key, address in self.places.items() if address != "-"} - {self.key}
 
     # ---- records
@@ -176,6 +179,8 @@ class Place:
             raise ValueError("no place that is known here has sealed this")
         self._keep(record)
         self.forget_game(record.id)
+        if not self._counts(record):
+            return True                             # kept, so that all have the same
         if self.db.execute("SELECT count(*) FROM records WHERE id = ?", (record.id,)
                            ).fetchone()[0] > 1 or self.ledger.add(record) is None:
             self.recount()

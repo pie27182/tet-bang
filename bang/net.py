@@ -5,7 +5,8 @@ A line is JSON, and a code before it proves from whom it is. First both sides sh
 key that only they will have (Diffie-Hellman), signed with the key of their place. Nothing
 is secret.
 
-    {"days": {DAY: HASH}}           what I have, when a connection begins
+    {"places": [TEXT]}              who belongs to us (members.py), first when a connection begins
+    {"days": {DAY: HASH}}           what I have, after that
     {"day": DAY, "has": [HASH]}     of this day, as yours is another
     {"records": [TEXT]}
     {"even": false}                 that was all I have to ask for; true: and you have got it
@@ -15,7 +16,9 @@ is secret.
     {"ask": N, "come": KEY}                     may this player come in here?
     {"answer": N, "yes": BOOL}
     {"free": NAME}                  I have given it, or do not want it after all
-    {"to": WORDS}                   for the gate there"""
+    {"to": WORDS}                   for the gate there
+    {"join": CODE, "address": HOST:PORT}        from a new place that is not in yet: let me in
+    {"first": [[KEY, ADDRESS]], "places": [TEXT]}       you are, or out; this is who we are"""
 import asyncio
 import hashlib
 import hmac
@@ -24,6 +27,7 @@ import logging
 import secrets
 import time
 from itertools import count
+from math import inf
 
 import gibo
 
@@ -54,24 +58,25 @@ class Link:
         self.reader, self.writer = reader, writer
         self.sent, self.heard, self.key, self.code = 0, 0, "", b""
 
-    async def greet(self, place: Place) -> None:
-        """Afterwards self.key is who it is."""
+    async def greet(self, seed: str, known) -> None:
+        """Afterwards self.key is who it is. known: whether to talk to one with this key."""
+        mine = self.mine = gibo.public(seed)
         own = secrets.randbits(512)
         number = f"{pow(2, own, PRIME):x}"
         nonce = secrets.token_hex(16)
-        self.writer.write(f"{place.key} {number} {nonce}\n".encode())
+        self.writer.write(f"{mine} {number} {nonce}\n".encode())
         key, theirs, other = (await self._line()).split()
-        if key not in place.others or not 1 < int(theirs, 16) < PRIME - 1:
-            raise ValueError(f"{key[:8]} is not on the list")
-        said = f"bang {place.key} {number} {nonce} {key} {theirs} {other}\n"
-        self.writer.write(gibo.sign(place.seed, said).encode() + b"\n")
+        if not known(key) or not 1 < int(theirs, 16) < PRIME - 1:
+            raise ValueError(f"{key[:8]} is not one of us")
+        said = f"bang {mine} {number} {nonce} {key} {theirs} {other}\n"
+        self.writer.write(gibo.sign(seed, said).encode() + b"\n")
         proof = await self._line()
         if not gibo.SIGNATURE.fullmatch(proof) or not gibo.signed(
-                key, f"bang {key} {theirs} {other} {place.key} {number} {nonce}\n", proof):
+                key, f"bang {key} {theirs} {other} {mine} {number} {nonce}\n", proof):
             raise ValueError(f"that is not {key[:8]}")
         shared = f"{pow(int(theirs, 16), own, PRIME):x}"
         self.code = hashlib.sha256(" ".join([shared, *sorted([nonce, other])]).encode()).digest()
-        self.mine, self.key = place.key, key
+        self.key = key
 
     async def _line(self) -> str:
         line = await asyncio.wait_for(self.reader.readline(), SILENCE)
@@ -119,26 +124,47 @@ class Net:
                 started.set()
             try:
                 while True:
-                    try:
-                        changed = self.place.read_places()
-                    except (OSError, ValueError) as wrong:
-                        log.warning("cannot reload places: %s", wrong)
-                        changed = False
-                    if changed:
-                        self.place.recount()
-                        for key in set(self.links) - self.place.others:
-                            self.links[key].writer.close()
+                    self._spread(self.place.change(self.place.members.look))
                     for key in self.place.others - set(self.links):
                         if key not in self.calls or self.calls[key].done():
                             self.calls[key] = asyncio.create_task(self._call(key))
                     for link in self.links.values():
                         link.send()                 # I am still there
-                    await asyncio.sleep(AGAIN)
+                    await asyncio.sleep(AGAIN if self.belongs else 20 * AGAIN)
             finally:
                 for task in {*self.calls.values(), *self.talks}:
                     task.cancel()
                 for link in self.links.values():        # before Python 3.12 wait_for may go on
                     link.writer.close()
+
+    def _spread(self, new: list[str], but: Link | None = None) -> None:
+        """Who belongs to us has changed: all hear it, and who is out has to go."""
+        if not new:
+            return
+        for link in self.links.values():
+            if link is not but:
+                link.send(places=new)
+        for key in set(self.links) - self.place.others:
+            self._lose(self.links[key])
+        if not self.belongs:
+            log.warning("the others do not trust this place any more: nobody can play here")
+
+    async def _welcome(self, link: Link) -> None:
+        """A new one comes with an invitation, or one that is out and may not know it."""
+        words = await link.receive()
+        if "join" in words:
+            self.place.members.welcome(link.key, str(words["join"]), str(words["address"]))
+            self._spread(self.place.change(self.place.members.look))
+            log.info("%s is one of us now: %s", link.key[:8], words["address"])
+        elif link.key not in self.place.places:
+            return
+        await self._introduce(link)
+
+    async def _introduce(self, link: Link) -> None:
+        link.send(**self.place.members.about())
+        await asyncio.wait_for(link.writer.drain(), SILENCE)
+        while await asyncio.wait_for(link.reader.read(1 << 16), SILENCE):
+            pass                                # it hangs up when it has got this
 
     async def _call(self, key: str) -> None:
         host, _, port = self.place.places[key].rpartition(":")
@@ -153,7 +179,11 @@ class Net:
         link, task = Link(reader, writer), asyncio.current_task()
         self.talks.add(task)
         try:
-            await link.greet(self.place)
+            await link.greet(self.place.seed, lambda key: key != self.place.key and (
+                key in self.place.places or self.place.members.inviting))
+            if link.key not in self.place.others:
+                await self._welcome(link)
+                return
             # If both have called, the call of the one with the lower key is the one that stays.
             if old := self.links.get(link.key):
                 if called != (self.place.key < link.key):
@@ -161,6 +191,7 @@ class Net:
                 self._lose(old)
             self.links[link.key], self.there[link.key] = link, {}
             log.info("%s is there", link.key[:8])
+            link.send(places=self.place.members.texts())
             link.send(days=self.place.days())
             link.send(here=self.here)
             for record, out in self.place.ledger.going.values():
@@ -196,6 +227,13 @@ class Net:
     async def _answer(self, link: Link, words: dict) -> None:
         place = self.place
         match words:
+            case {"first": _, "places": texts}:
+                self._spread(place.change(lambda: place.members.hear(texts)), link)
+                raise EOFError                  # for them this place is out
+            case {"places": texts}:
+                self._spread(place.change(lambda: place.members.hear(texts)), link)
+            case {"join": _}:                   # it is in, but has not heard so
+                await self._introduce(link)
             case {"days": days}:
                 own = place.days()
                 for day in {*days, *own}:
@@ -277,11 +315,16 @@ class Net:
     # ---- for the gate
 
     @property
+    def belongs(self) -> bool:
+        """Whether this place is one of the others still."""
+        return self.place.members.until[self.place.key] == inf
+
+    @property
     def ready(self) -> bool:
         """Everything that the others have is here, or they have been away for some time. Until then
         nobody comes in, and nobody gets a nickname."""
         now = time.monotonic()
-        return all(key in self.even or key not in self.links
+        return self.belongs and all(key in self.even or key not in self.links
                    and now - self.seen.get(key, self.began) > GONE for key in self.place.others)
 
     async def name(self, key: str, name: str, words: str) -> bool | None:
