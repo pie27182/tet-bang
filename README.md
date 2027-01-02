@@ -34,7 +34,7 @@ records as text, for `gibo check`.
 | a place does not answer | after 15 seconds at the most the others go on without it |
 | it is back | it gets what it has missed first, and then lets players in |
 
-Two places may live and not see each other. A third one that both see is enough to keep them even. If
+Two places may live and not see each other. A third one that both see relays the finished records between them. If
 there is none for long, two players may take the same nickname. Then the first has it, and the other
 keeps all else and chooses another one. TP that were spent on both sides are spent once: what came second
 does nothing if there are too few. A game that goes on in a place that falls is lost, with what it has

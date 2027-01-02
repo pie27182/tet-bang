@@ -113,11 +113,18 @@ class Net:
         place.news.append(self._pass_on)
         place.news_of_games.append(self._tell_of_game)
 
-    async def run(self, host: str, port: int) -> None:
+    async def run(self, host: str, port: int, *, started: asyncio.Event | None = None) -> None:
         async with await asyncio.start_server(self._talk, host, port, limit=LONGEST):
+            if started is not None:
+                started.set()
             try:
                 while True:
-                    if self.place.read_places():
+                    try:
+                        changed = self.place.read_places()
+                    except (OSError, ValueError) as wrong:
+                        log.warning("cannot reload places: %s", wrong)
+                        changed = False
+                    if changed:
                         self.place.recount()
                         for key in set(self.links) - self.place.others:
                             self.links[key].writer.close()
@@ -196,9 +203,11 @@ class Net:
                         link.send(day=day, has=list(place.day(day)))
                 link.send(even=False)
             case {"day": day, "has": has}:
-                missing = [text for hash, text in place.day(day).items() if hash not in set(has)]
+                known = set(has)
+                missing = [text for hash, text in place.day(day).items() if hash not in known]
                 for at in range(0, len(missing), BATCH):
                     link.send(records=missing[at:at + BATCH])
+                    await link.writer.drain()
             case {"records": texts}:
                 for text in texts:
                     try:
@@ -256,10 +265,12 @@ class Net:
             future.place = key
             self.answers[number] = future
             link.send(ask=number, **words)
-        if futures:
-            await asyncio.wait(futures.values(), timeout=PATIENCE)
-        for number in futures:
-            del self.answers[number]
+        try:
+            if futures:
+                await asyncio.wait(futures.values(), timeout=PATIENCE)
+        finally:
+            for number in futures:
+                del self.answers[number]
         said = [future.result() if future.done() else None for future in futures.values()]
         return False if False in said else None if None in said else True
 
