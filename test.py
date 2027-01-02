@@ -9,6 +9,8 @@ import gibo
 import naegong
 
 from bang import Ledger, Place, net
+from bang.__main__ import doubt, found
+from bang.members import Members, join, key_of
 
 T = 1798776635
 PLAYERS = [gibo.public(f"{number:064x}") for number in range(1, 7)]
@@ -67,7 +69,8 @@ class OnePlace(unittest.TestCase):
         again = Place(self.folder)
         self.addCleanup(again.db.close)
         self.assertEqual(again.ledger.book.podiums, [("daily", "2027-01-16", tuple(PLAYERS[:3]))])
-        self.assertEqual([again.player(key, paid + 2).profile.points for key in PLAYERS[:3]], [1300, 1230, 1100])
+        self.assertEqual([again.player(key, paid + 2).profile.points for key in PLAYERS[:3]],
+                         [1300, 1230, 1100])
 
     def test_who_is_not_on_the_list(self):
         record = game(T, 0, 1)
@@ -114,7 +117,7 @@ class OnePlace(unittest.TestCase):
         self.assertEqual(ledger.book.events, whole.events)
 
 
-class ManyPlaces(unittest.IsolatedAsyncioTestCase):
+class Places(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         for name, value in dict(AGAIN=.05, GONE=.5, PATIENCE=2).items():
             patch = mock.patch.object(net, name, value)
@@ -132,9 +135,10 @@ class ManyPlaces(unittest.IsolatedAsyncioTestCase):
 
     async def start(self, *numbers):
         for number in numbers:
-            self.nets[number] = net.Net(Place(self.folders[number]))
+            self.nets[number], listens = net.Net(Place(self.folders[number])), asyncio.Event()
             self.tasks[number] = asyncio.create_task(
-                self.nets[number].run("127.0.0.1", self.ports[number]))
+                self.nets[number].run("127.0.0.1", self.ports[number], started=listens))
+            await asyncio.wait_for(listens.wait(), 5)
         await self.until(lambda: all(self.nets[number].ready for number in numbers))
 
     async def stop(self, *numbers):
@@ -160,6 +164,8 @@ class ManyPlaces(unittest.IsolatedAsyncioTestCase):
                    [each.profile.record for _, each in sorted(books[0].players.items())]
                    for book in books)
 
+
+class ManyPlaces(Places):
     async def test_all_have_all(self):
         await self.start(0, 1, 2)
         a, b, c = self.nets
@@ -305,6 +311,203 @@ class ManyPlaces(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(reader.read(), 5)
             writer.close()
         self.assertEqual(self.nets[0].links, {})
+
+
+SEEDS = [f"{number:064x}" for number in range(100, 140)]
+KEYS = [gibo.public(seed) for seed in SEEDS]
+
+
+def said(by, about, words, time):
+    return gibo.Record("deed", time, KEYS[by], [gibo.Seat(1, 0, KEYS[about], "-", "-")],
+                       deed=words).write(SEEDS[by])
+
+
+def trust(by, about, time=T):
+    return said(by, about, f"trust h{about}:1", time)
+
+
+class WhoBelongs(unittest.TestCase):
+    """0 is the first; it lets in 1, 2, 3 and 4; 1 lets in 5, and 5 lets in 6."""
+    tree = [trust(0, 1), trust(0, 2), trust(0, 3), trust(0, 4), trust(1, 5, T + 9),
+            trust(5, 6, T + 20)]
+
+    def setUp(self):
+        self.path = tempfile.TemporaryDirectory()
+        self.addCleanup(self.path.cleanup)
+        self.number = 0
+
+    def members(self, *texts, first=(0,)):
+        """As one place sees it that has heard this in some order, and some of it twice."""
+        self.number += 1
+        here = folder(self.path.name, str(self.number), SEEDS[first[0]],
+                      {KEYS[each]: f"h{each}:1" for each in first})
+        members = Members(here)
+        self.addCleanup(members.db.close)
+        texts = random.sample(texts, len(texts))
+        members.hear(texts)
+        self.assertEqual(members.hear(texts[:3]), [])
+        return members
+
+    def out(self, *texts, **how):
+        members = self.members(*texts, **how)
+        return {KEYS.index(key): members.until[key] - T for key, address in members.places.items()
+                if address == "-"}
+
+    def test_a_chain_leads_to_everyone(self):
+        members = self.members(*self.tree)
+        self.assertEqual({KEYS.index(key): address for key, address in members.places.items()},
+                         {number: f"h{number}:1" for number in range(7)})
+        members.hear([said(6, 6, "address new.example:2", T + 30)])
+        self.assertEqual(members.places[KEYS[6]], "new.example:2")
+        for wrong in (said(5, 6, "address x:1", T), said(0, 1, "trust x", T),
+                      said(0, 1, "grant-tp 9", T), trust(0, 1, T + 1)[:-9] + "00000000\n"):
+            with self.assertRaises(ValueError):
+                members.hear([wrong])
+        self.assertEqual(members.hear([trust(20, 21), trust(21, 22)]), [])      # strangers
+        self.assertEqual(members.hear([trust(21, 22), trust(20, 21), trust(6, 20)]).__len__(), 3)
+
+    def test_who_is_above_may_throw_out(self):
+        doubt = f"doubt {T + 50}"
+        self.assertEqual(self.out(*self.tree, said(0, 1, doubt, T + 60)), {1: 50, 5: 50, 6: 50})
+        self.assertEqual(self.out(*self.tree, said(1, 6, doubt, T + 60)), {6: 50})
+        self.assertEqual(self.out(*self.tree, said(5, 6, f"doubt {T + 999}", T + 60)), {6: 60})
+        # Not below, not beside alone, and not in answer, whatever time it writes.
+        for by, about in (5, 1), (6, 0), (1, 0), (2, 1), (4, 6):
+            self.assertEqual(self.out(*self.tree, said(by, about, doubt, T + 60)), {})
+        self.assertEqual(self.out(*self.tree, said(0, 1, doubt, T + 60), said(1, 0, "doubt 1", 2),
+                                  said(1, 2, "doubt 1", 2)), {1: 50, 5: 50, 6: 50})
+        # And it may come again; its guests too, by another way.
+        self.assertEqual(self.out(*self.tree, said(0, 1, doubt, T + 60), trust(0, 1, T + 70)), {})
+        self.assertEqual(self.out(*self.tree, said(0, 1, doubt, T + 60), trust(0, 5, T + 70)),
+                         {1: 50})
+
+    def test_when_the_first_is_gone_most_of_the_rest_decide(self):
+        against = [said(by, 4, f"doubt {T + by}", T + 60) for by in (1, 2, 3)]
+        self.assertEqual(self.out(*self.tree, against[0]), {})
+        self.assertEqual(self.out(*self.tree, *against[:2]), {4: 2})
+        self.assertEqual(self.out(*self.tree, *against), {4: 2})
+
+    def test_a_crowd_of_guests_has_no_voice(self):
+        """4 lets in thirty of its own, and says that they have been there for ever."""
+        crowd = [trust(4, guest, 5) for guest in range(10, 40)]
+        votes = [said(guest, about, "doubt 1", 9) for guest in range(10, 40) for about in (0, 1, 3)]
+        self.assertEqual(self.out(*self.tree, *crowd, *votes), {})
+        out = self.out(*self.tree, *crowd, *votes, said(0, 4, f"doubt {T}", T + 60))
+        self.assertEqual(out, {number: 0 for number in (4, *range(10, 40))})
+
+    def test_those_who_knew_each_other_before(self):
+        self.assertEqual(self.out(trust(1, 5), said(0, 1, f"doubt {T}", T), first=(0, 1)), {})
+        self.assertEqual(self.out(trust(1, 5), said(0, 1, f"doubt {T}", T),
+                                  said(2, 1, f"doubt {T}", T), first=(0, 1, 2)), {1: 0, 5: 0})
+
+    def test_what_who_is_out_has_sealed(self):
+        here = folder(self.path.name, "place", SEEDS[0], {KEYS[0]: "h0:1"})
+        place = Place(here)
+        self.addCleanup(place.db.close)
+        place.change(lambda: place.members.hear([trust(0, 1)]))
+        for number in range(2):
+            place.deed(PLAYERS[number], f"name p{number}", T)
+        for time in T + 10, T + 20:
+            record = game(time, 0, 1)
+            record.judge = KEYS[1]
+            place.add(record.write(SEEDS[1]))
+        self.assertEqual(place.player(PLAYERS[0]).profile.record.wins, 2)
+        place.change(lambda: place.members.hear([said(0, 1, f"doubt {T + 15}", T + 30)]))
+        self.assertEqual(place.player(PLAYERS[0]).profile.record.wins, 1)
+        late = game(T + 40, 0, 1)
+        late.judge = KEYS[1]
+        place.add(late.write(SEEDS[1]))
+        self.assertEqual(place.player(PLAYERS[0]).profile.record.wins, 1)
+
+
+class Chain(Places):
+    """Places that come one after the other, each by an invitation."""
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        for each in self.folders:
+            (each / "places").unlink()
+        found(self.folders[0], f"127.0.0.1:{self.ports[0]}")
+
+    async def enter(self, host, guest):
+        """By the line that the host gives, while it runs."""
+        members = Members(self.folders[host])
+        line = members.invite()
+        members.db.close()
+        await join(self.folders[guest], line, f"127.0.0.1:{self.ports[guest]}")
+        return line
+
+    async def linked(self, *numbers):
+        await self.until(lambda: all(
+            len(self.nets[number].even) == len(numbers) - 1 for number in numbers))
+
+    async def test_invited_one_after_the_other(self):
+        await self.start(0)
+        a = self.nets[0]
+        self.assertTrue(await a.name(PLAYERS[0], "alice", "name alice"))
+        with self.assertRaisesRegex(ValueError, "nobody has let"):
+            found(self.folders[2], "x:1")
+            (self.folders[2] / "places").write_text((self.folders[0] / "places").read_text())
+            Members(self.folders[2])
+        (self.folders[2] / "places").unlink()
+        line = await self.enter(0, 1)
+        with self.assertRaisesRegex(ValueError, "not good"):        # it was good once
+            await join(self.folders[2], line, "x:1")
+        await self.start(1)
+        await self.linked(0, 1)
+        await self.enter(1, 2)                                      # the first has not seen 2
+        await self.start(2)
+        await self.linked(0, 1, 2)
+        self.assertTrue(self.same(0, 1, 2))
+        self.nets[2].place.seal(game(T, 0, 1, 2))
+        await self.until(lambda: self.same(0, 1, 2))
+
+        await self.stop(0)                                          # the first is gone for good
+        b, c = self.nets[1:]
+        await self.until(lambda: len(b.links) == len(c.links) == 1 and b.ready and c.ready)
+        self.assertTrue(await c.name(PLAYERS[1], "bobby", "name bobby"))
+        await self.until(lambda: self.same(1, 2))
+        await self.stop(1)                                          # and one is left
+        await self.until(lambda: not c.links and c.ready)
+        self.assertTrue(await c.name(PLAYERS[2], "carol", "name carol"))
+        self.assertTrue(await c.come(PLAYERS[2]))
+        for path in self.folders[0].glob("*"):                      # it lets in a new one
+            path.unlink() if path.name != "key" else path.write_text("7" * 64)
+        await self.enter(2, 0)
+        await self.start(0)
+        await self.linked(0, 2)
+        self.assertTrue(self.same(0, 2))
+        await self.start(1)                                         # and who was away is back
+        await self.linked(0, 1, 2)
+        self.assertTrue(self.same(0, 1, 2))
+
+    async def test_out_and_moved(self):
+        await self.start(0)
+        await self.enter(0, 1)
+        await self.start(1)
+        await self.enter(1, 2)
+        await self.start(2)
+        await self.linked(0, 1, 2)
+        a, b, _ = self.nets
+        await self.stop(2)
+        self.ports[2] += 1000
+        members = Members(self.folders[2])
+        members.say(members.key, f"address 127.0.0.1:{self.ports[2]}")
+        members.db.close()
+        await self.start(2)                                         # it calls, and says where it is
+        c = self.nets[2]
+        await self.linked(0, 1, 2)
+        await self.until(lambda: a.place.places[c.place.key].endswith(str(self.ports[2])))
+        members = Members(self.folders[0])
+        doubt(members, c.place.key[:8], T)
+        members.db.close()
+        await self.until(lambda: not c.links and not c.belongs)
+        self.assertFalse(c.ready)
+        self.assertEqual((set(a.links), set(b.links)), ({b.place.key}, {a.place.key}))
+        members = Members(self.folders[0])                          # and in again
+        members.say(key_of(members, c.place.key[:9]), f"trust {members.address[c.place.key]}")
+        members.db.close()
+        await self.linked(0, 1, 2)
+        self.assertTrue(c.ready)
 
 
 if __name__ == "__main__":
