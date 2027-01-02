@@ -168,7 +168,7 @@ class Net:
                     link.send(game=record.text, out=sorted(out))
             while self.links.get(link.key) is link:
                 await self._answer(link, await link.receive())
-                await writer.drain()
+                await asyncio.wait_for(writer.drain(), SILENCE)
         except (EOFError, OSError, asyncio.TimeoutError):
             pass
         except (ValueError, LookupError, TypeError, AttributeError) as wrong:
@@ -207,7 +207,7 @@ class Net:
                 missing = [text for hash, text in place.day(day).items() if hash not in known]
                 for at in range(0, len(missing), BATCH):
                     link.send(records=missing[at:at + BATCH])
-                    await link.writer.drain()
+                    await asyncio.wait_for(link.writer.drain(), SILENCE)
             case {"records": texts}:
                 for text in texts:
                     try:
