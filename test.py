@@ -201,6 +201,27 @@ class ManyPlaces(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(self.until(lambda: not self.nets[0].links), 3)   # not SILENCE
             await self.stop(0, 1)
 
+    async def test_records_cross_a_chain_and_recover_after_it_breaks(self):
+        edge = {gibo.public("1" * 64), gibo.public("3" * 64)}
+        dial = net.Net._call
+
+        async def call(place, key):
+            if {place.place.key, key} != edge:
+                await dial(place, key)
+
+        with mock.patch.object(net.Net, "_call", call):
+            await self.start(0, 1, 2)
+            a, _, c = self.nets
+            self.assertNotIn(c.place.key, a.links)
+            self.assertTrue(await a.name(PLAYERS[0], "alice", "name alice"))
+            await self.until(lambda: self.same(0, 1, 2))
+            await self.stop(1)
+            await self.until(lambda: a.ready and c.ready and not a.links and not c.links)
+            self.assertTrue(await a.name(PLAYERS[1], "bobby", "name bobby"))
+            self.assertTrue(await c.name(PLAYERS[2], "carol", "name carol"))
+            await self.start(1)
+            await self.until(lambda: self.same(0, 1, 2))
+
     async def test_a_game_that_goes_on(self):
         """Who is out may spend what the game has brought, in every place, and only once."""
         await self.start(0, 1)
