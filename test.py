@@ -53,6 +53,22 @@ class OnePlace(unittest.TestCase):
         self.assertEqual(again.ledger.book.players, place.ledger.book.players)
         self.assertEqual(again.player(PLAYERS[0], T + 300).profile.points, 1000 + 6 - 300)
 
+    def test_a_podium_survives_a_late_record_and_restart(self):
+        place = self.place
+        for number in range(3):
+            self.assertTrue(place.deed(PLAYERS[number], f"name p{number}", T))
+        paid = naegong.match.PLAY_TP_FROM + 2 * 86400
+        words = f"rank-prize daily 2027-01-16 {' '.join(PLAYERS[:3])}"
+        self.assertTrue(place.deed(PLAYERS[0], words, paid))
+        late = gibo.Record("deed", paid - 1, place.key, [
+            gibo.Seat(1, 0, PLAYERS[1], "-", "p1")], deed="grant-tp 50")
+        place.add(late.write(place.seed))
+        self.assertFalse(place.deed(PLAYERS[0], words, paid + 1))
+        again = Place(self.folder)
+        self.addCleanup(again.db.close)
+        self.assertEqual(again.ledger.book.podiums, [("daily", "2027-01-16", tuple(PLAYERS[:3]))])
+        self.assertEqual([again.player(key, paid + 2).profile.points for key in PLAYERS[:3]], [1300, 1230, 1100])
+
     def test_who_is_not_on_the_list(self):
         record = game(T, 0, 1)
         record.judge = gibo.public("2" * 64)
